@@ -4,8 +4,6 @@ export const DEFAULT_PRIORITY_AUDITORS = [
   'Nguyễn Thành Trung',
   'Trần Đình Tài',
   'Nguyễn Văn Lâm',
-  'Phan Thành Hưng',
-  'Nguyễn Đỗ Cao Cường',
 ];
 
 export const DEFAULT_SETTINGS: AppSettings = {

@@ -24,6 +24,7 @@ export default function App() {
   const [isDemo, setIsDemo] = useState(false);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [period, setPeriod] = useState('all');
 
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [configModalOpen, setConfigModalOpen] = useState(false);
@@ -73,14 +74,13 @@ export default function App() {
     docCount: number;
     ncrCount: number;
     skippedOutsideCount: number;
-    uploadedFilesCount: number;
     mode: SyncMode;
   }) => {
     await refreshData();
     const modeText = summary.mode === 'replace' ? 'Thay thế toàn bộ' : 'Bổ sung / Cập nhật';
     showToast(
       `Đồng bộ thành công (${modeText})`,
-      `Đã cập nhật ${summary.projectsCount} dự án, ${summary.pptCount} báo cáo hình ảnh, ${summary.docCount} biên bản Word, ${summary.ncrCount} NCR và upload ${summary.uploadedFilesCount} file.` +
+      `Đã cập nhật ${summary.projectsCount} dự án, ${summary.pptCount} báo cáo hình ảnh, ${summary.docCount} biên bản Word, ${summary.ncrCount} NCR.` +
         (summary.skippedOutsideCount > 0
           ? ` Đã bỏ qua ${summary.skippedOutsideCount} file ngoài thư mục dự án.`
           : ''),
@@ -191,6 +191,8 @@ export default function App() {
             <OverviewView
               projects={projects}
               search={search}
+              period={period}
+              setPeriod={setPeriod}
               onOpenFile={(proj, type) => {
                 setViewerProject(proj);
                 setViewerType(type);
@@ -199,6 +201,9 @@ export default function App() {
           ) : (
             <ReportsView
               projects={projects}
+              search={search}
+              period={period}
+              setPeriod={setPeriod}
               onOpenFile={(proj, type) => {
                 setViewerProject(proj);
                 setViewerType(type);

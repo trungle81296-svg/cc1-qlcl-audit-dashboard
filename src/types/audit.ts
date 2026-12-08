@@ -15,7 +15,7 @@ export interface AuditProject {
   folderName: string;
   sourceFolder: string;
   auditDate: string | null; // YYYY-MM-DD or null ("Chưa xác định")
-  auditPeriod: string | null; // YYYY-MM or null
+  auditPeriod: string | null; // YYYY-MM from the report folder; nullable for older records
   auditor: string;
   ncrCount: number;
   note: string;
@@ -62,6 +62,7 @@ export interface ScannedNcrFile {
   name: string;
   ext: string;
   file: File;
+  relativePath: string;
   previewText: string | null;
 }
 
@@ -79,6 +80,8 @@ export interface ScannedProjectDraft {
   hasDoc: boolean;
   pptFile: File | null;
   docFile: File | null;
+  pptRelativePath: string | null;
+  docRelativePath: string | null;
   docPreviewText: string | null;
   ncrFiles: ScannedNcrFile[];
   parseWarnings: string[];
@@ -88,5 +91,4 @@ export interface FolderScanResult {
   sourceFolder: string;
   projects: ScannedProjectDraft[];
   skippedOutsideCount: number;
-  ignoredNcrPdfCount: number;
 }

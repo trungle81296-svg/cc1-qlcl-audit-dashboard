@@ -8,6 +8,7 @@ import type {
   SyncMode,
 } from '../types/audit';
 import { stripVietnameseAccents } from './docxParser';
+import { oneDriveFolderBase, oneDriveReportUrl } from './oneDriveLinks';
 import { getSupabaseClient } from './supabaseClient';
 
 const LOCAL_PROJECTS_KEY = 'cc1_qlcl_local_projects_v1';
@@ -273,6 +274,7 @@ export async function executeSync(
   scanResult: FolderScanResult,
   syncMode: SyncMode,
   onProgress?: (label: string, done: number, total: number) => void,
+  oneDriveFolderUrl = '',
 ): Promise<{
   projectsCount: number;
   pptCount: number;
@@ -288,35 +290,27 @@ export async function executeSync(
     (sum, p) => sum + (p.pptFile ? 1 : 0) + (p.docFile ? 1 : 0) + p.ncrFiles.length,
     0,
   );
-  let uploadedDone = 0;
-  let uploadedFilesCount = 0;
+  let processedFiles = 0;
+  const uploadedFilesCount = 0;
 
-  const uploadSingleFile = async (
+  const folderBase = supabase ? oneDriveFolderBase(oneDriveFolderUrl, scanResult.sourceFolder) : null;
+
+  const saveFileReference = async (
     projectKey: string,
     subFolder: string,
     file: File,
-  ): Promise<{ storagePath: string; publicUrl: string | null }> => {
-    const safeKey = sanitizeStorageSegment(projectKey);
-    const safeName = sanitizeStorageSegment(file.name);
-    const storagePath = `projects/${safeKey}/${subFolder}/${safeName}`;
-
-    if (supabase) {
-      const { error } = await supabase.storage.from('audit-reports').upload(storagePath, file, {
-        upsert: true,
-        contentType: file.type || 'application/octet-stream',
-      });
-      if (error) {
-        throw new Error(`Upload "${file.name}" thất bại: ${error.message}`);
-      }
-      const { data } = supabase.storage.from('audit-reports').getPublicUrl(storagePath);
-      uploadedFilesCount += 1;
-      return { storagePath, publicUrl: data.publicUrl };
-    } else {
-      const localKey = `local://${storagePath}`;
-      await saveBlobLocally(localKey, file);
-      uploadedFilesCount += 1;
-      return { storagePath: localKey, publicUrl: null };
+    relativePath: string | null,
+  ): Promise<{ storagePath: string | null; publicUrl: string | null }> => {
+    if (folderBase) {
+      if (!relativePath) throw new Error(`Thiếu đường dẫn OneDrive của file “${file.name}”.`);
+      return { storagePath: null, publicUrl: oneDriveReportUrl(folderBase, relativePath) };
     }
+
+    const safeKey = encodeURIComponent(projectKey);
+    const safeName = sanitizeStorageSegment(file.name);
+    const localKey = `local://projects/${safeKey}/${subFolder}/${safeName}`;
+    await saveBlobLocally(localKey, file);
+    return { storagePath: localKey, publicUrl: null };
   };
 
   const builtRows: Array<{
@@ -336,24 +330,24 @@ export async function executeSync(
     const ncrItems: NcrFileItem[] = [];
 
     if (draft.pptFile) {
-      onProgress?.(`Đang tải lên ${draft.pptFile.name}...`, uploadedDone, totalFiles);
-      const uploaded = await uploadSingleFile(draft.projectKey, 'ppt', draft.pptFile);
+      onProgress?.(`Đang xử lý ${draft.pptFile.name}...`, processedFiles, totalFiles);
+      const uploaded = await saveFileReference(draft.projectKey, 'ppt', draft.pptFile, draft.pptRelativePath);
       pptStoragePath = uploaded.storagePath;
       pptPublicUrl = uploaded.publicUrl;
-      uploadedDone += 1;
+      processedFiles += 1;
     }
 
     if (draft.docFile) {
-      onProgress?.(`Đang tải lên ${draft.docFile.name}...`, uploadedDone, totalFiles);
-      const uploaded = await uploadSingleFile(draft.projectKey, 'doc', draft.docFile);
+      onProgress?.(`Đang xử lý ${draft.docFile.name}...`, processedFiles, totalFiles);
+      const uploaded = await saveFileReference(draft.projectKey, 'doc', draft.docFile, draft.docRelativePath);
       docStoragePath = uploaded.storagePath;
       docPublicUrl = uploaded.publicUrl;
-      uploadedDone += 1;
+      processedFiles += 1;
     }
 
     for (const nf of draft.ncrFiles) {
-      onProgress?.(`Đang tải lên NCR ${nf.name}...`, uploadedDone, totalFiles);
-      const uploaded = await uploadSingleFile(draft.projectKey, 'ncr', nf.file);
+      onProgress?.(`Đang xử lý NCR ${nf.name}...`, processedFiles, totalFiles);
+      const uploaded = await saveFileReference(draft.projectKey, 'ncr', nf.file, nf.relativePath);
       ncrItems.push({
         name: nf.name,
         ext: nf.ext,
@@ -361,7 +355,7 @@ export async function executeSync(
         publicUrl: uploaded.publicUrl,
         previewText: nf.previewText,
       });
-      uploadedDone += 1;
+      processedFiles += 1;
     }
 
     builtRows.push({
@@ -374,7 +368,7 @@ export async function executeSync(
     });
   }
 
-  onProgress?.('Đang lưu dữ liệu vào Database dùng chung...', totalFiles, totalFiles);
+  onProgress?.('Đang lưu dữ liệu audit...', totalFiles, totalFiles);
 
   const pptCount = builtRows.filter((r) => r.draft.hasPpt).length;
   const docCount = builtRows.filter((r) => r.draft.hasDoc).length;

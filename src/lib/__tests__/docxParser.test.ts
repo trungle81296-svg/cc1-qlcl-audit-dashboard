@@ -21,15 +21,15 @@ function runTests() {
         <w:p><w:r><w:br w:type="page"/></w:r></w:p>
         <w:p><w:r><w:t>Ngày ban hành quy trình: 12/01/2024</w:t></w:r></w:p>
         <w:p><w:r><w:t>Thành phần kiểm tra:</w:t></w:r></w:p>
-        <w:p><w:r><w:t>- Ông Phan Thành Hưng - Chuyên viên QA/QC</w:t></w:r></w:p>
+        <w:p><w:r><w:t>- Ông Nguyễn Thành Trung - Chuyên viên QA/QC</w:t></w:r></w:p>
       </w:body>
     </w:document>
   `;
   const xl10 = extractDocxLinesFromXml(xl10Xml);
   assertEqual(extractCoverAuditDate(xl10.coverLines), '2026-01-12', 'XL10 cover date');
   assertEqual(
-    extractAuditorFromLines(xl10.allLines, xl10.coverLines, DEFAULT_PRIORITY_AUDITORS),
-    'Phan Thành Hưng',
+    extractAuditorFromLines(xl10.allLines, DEFAULT_PRIORITY_AUDITORS),
+    'Nguyễn Thành Trung',
     'XL10 auditor',
   );
 
@@ -46,15 +46,15 @@ function runTests() {
         <w:p>
           <w:r><w:lastRenderedPageBreak/><w:t>Ngày: 01/01/2023</w:t></w:r>
         </w:p>
-        <w:p><w:r><w:t>Thành phần kiểm tra: Nguyễn Đỗ Cao Cường</w:t></w:r></w:p>
+        <w:p><w:r><w:t>Thành phần kiểm tra: Trần Đình Tài · Nguyễn Văn Lâm</w:t></w:r></w:p>
       </w:body>
     </w:document>
   `;
   const tableDoc = extractDocxLinesFromXml(tableCoverXml);
   assertEqual(extractCoverAuditDate(tableDoc.coverLines), '2026-11-06', 'Table cover date');
   assertEqual(
-    extractAuditorFromLines(tableDoc.allLines, tableDoc.coverLines, DEFAULT_PRIORITY_AUDITORS),
-    'Nguyễn Đỗ Cao Cường',
+    extractAuditorFromLines(tableDoc.allLines, DEFAULT_PRIORITY_AUDITORS),
+    'Trần Đình Tài · Nguyễn Văn Lâm',
     'Table auditor',
   );
 
@@ -88,7 +88,20 @@ function runTests() {
   const tbDoc = extractDocxLinesFromXml(textboxXml);
   assertEqual(extractCoverAuditDate(tbDoc.coverLines), '2026-10-18', 'Textbox date');
 
-  console.log('All docxParser tests passed (4/4).');
+  assertEqual(
+    extractCoverAuditDate(['Thời gian kiểm tra:', 'ngày 19 tháng 11 năm 2026']),
+    '2026-11-19',
+    'Date on the line after its cover label',
+  );
+  assertEqual(
+    extractCoverAuditDate(extractDocxLinesFromXml(
+      '<w:p><w:r><w:t>Ngày:</w:t><w:br w:type="page"/><w:t>20/11/2026</w:t></w:r></w:p>',
+    ).coverLines),
+    null,
+    'Date after a page break in the same paragraph',
+  );
+
+  console.log('All docxParser tests passed.');
 }
 
 runTests();

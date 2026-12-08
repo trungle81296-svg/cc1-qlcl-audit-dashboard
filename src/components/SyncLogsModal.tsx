@@ -57,7 +57,7 @@ export function SyncLogsModal({ open, onClose, logs }: SyncLogsModalProps) {
                 </div>
                 <div className="text-xs text-slate-600">
                   {log.projectsCount} dự án · {log.docCount} biên bản Word · {log.pptCount} báo cáo ảnh ·{' '}
-                  {log.ncrCount} NCR · {log.uploadedFilesCount} file đã upload
+                  {log.ncrCount} NCR{log.uploadedFilesCount > 0 ? ` · ${log.uploadedFilesCount} file đã upload` : ''}
                   {log.skippedOutsideCount > 0 && ` · Bỏ qua ${log.skippedOutsideCount} file ngoài thư mục`}
                   {log.warningsCount > 0 && ` · ${log.warningsCount} lưu ý`}
                 </div>

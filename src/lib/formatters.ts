@@ -7,7 +7,7 @@ export function formatDateVN(iso: string | null | undefined): string {
 
 export function formatPeriodLabel(period: string): string {
   if (period === 'all') return 'Tất cả các kỳ';
-  if (period === 'unknown') return 'Chưa xác định ngày';
+  if (period === 'unknown') return 'Chưa xác định kỳ';
   const [y, m] = period.split('-');
   if (!y || !m) return period;
   return `Tháng ${m}/${y}`;
@@ -23,4 +23,9 @@ export function formatDateTimeVN(iso: string | null | undefined): string {
   const mo = String(dt.getMonth() + 1).padStart(2, '0');
   const yyyy = dt.getFullYear();
   return `${hh}:${mm} ${dd}/${mo}/${yyyy}`;
+}
+
+export function auditorNames(label: string): string[] {
+  const names = label.split(/\s*[·,;]\s*/).map(name => name.trim()).filter(Boolean);
+  return names.length ? [...new Set(names)] : ['Chưa xác định'];
 }

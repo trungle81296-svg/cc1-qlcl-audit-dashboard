@@ -67,6 +67,7 @@ export function extractDocxLinesFromXml(xml: string): ExtractedXmlLines {
   let inCell = false;
   let inParagraph = false;
   let pText = '';
+  let textBeforeBreak: string | null = null;
   let cellTexts: string[] = [];
   let rowCells: string[] = [];
   let paragraphStartedWithBreak = false;
@@ -113,6 +114,7 @@ export function extractDocxLinesFromXml(xml: string): ExtractedXmlLines {
     } else if (lower.startsWith('<w:p') && !lower.startsWith('<w:ppr') && !lower.startsWith('<w:page')) {
       inParagraph = true;
       pText = '';
+      textBeforeBreak = null;
       paragraphStartedWithBreak = false;
       sawBreakInCurrentParagraph = false;
       paragraphHasSectPr = false;
@@ -126,7 +128,7 @@ export function extractDocxLinesFromXml(xml: string): ExtractedXmlLines {
         if (inTable && inCell) {
           cellTexts.push(line);
         } else {
-          pushCoverLine(line);
+          pushCoverLine(textBeforeBreak ?? line);
         }
       }
       if ((sawBreakInCurrentParagraph || paragraphHasSectPr) && hasCoverContent) {
@@ -145,6 +147,7 @@ export function extractDocxLinesFromXml(xml: string): ExtractedXmlLines {
           paragraphStartedWithBreak = true;
         } else {
           sawBreakInCurrentParagraph = true;
+          textBeforeBreak ??= cleanLine(pText);
         }
       } else if (hasCoverContent) {
         coverEnded = true;
@@ -199,13 +202,13 @@ function toValidIsoDate(dayNum: number, monthNum: number, yearNum: number): stri
 export function extractDatesFromLine(line: string): string[] {
   const results: string[] = [];
 
-  const textDateRegex = /ng[aà]y\s*(\d{1,2})\s*th[aá]ng\s*(\d{1,2})\s*n[aă]m\s*(\d{4})/gi;
+  const textDateRegex = /(?:ngay\s*)?(\d{1,2})\s*thang\s*(\d{1,2})\s*nam\s*(\d{4})/gi;
   const numericDateRegex = /(\d{1,2})\s*[/.\-]\s*(\d{1,2})\s*[/.\-]\s*(\d{4})/g;
 
   const matches: Array<{ index: number; iso: string }> = [];
 
   let m: RegExpExecArray | null;
-  while ((m = textDateRegex.exec(line)) !== null) {
+  while ((m = textDateRegex.exec(stripVietnameseAccents(line))) !== null) {
     const iso = toValidIsoDate(Number(m[1]), Number(m[2]), Number(m[3]));
     if (iso) matches.push({ index: m.index, iso });
   }
@@ -231,22 +234,21 @@ export function extractDatesFromLine(line: string): string[] {
  */
 export function extractCoverAuditDate(coverLines: string[]): string | null {
   const labelPattern =
-    /^(?:[-•*+]\s*)?(?:thoi\s*gian(?:\s*kiem\s*tra|\s*audit)?|ngay(?:\s*kiem\s*tra|\s*audit)?|thoi\s*diem\s*kiem\s*tra)\s*:\s*(.+)$/i;
+    /^(?:[-•*+]\s*)?(?:thoi\s*gian(?:\s*kiem\s*tra|\s*audit)?|ngay(?:\s*kiem\s*tra|\s*audit)?|thoi\s*diem\s*kiem\s*tra)(?=\s*(?::|-|$))\s*[:\-]?\s*(.*)$/i;
 
-  for (const rawLine of coverLines) {
-    const normalized = stripVietnameseAccents(rawLine);
-    const match = normalized.match(labelPattern);
+  for (const [index, rawLine] of coverLines.entries()) {
+    const match = stripVietnameseAccents(rawLine).match(labelPattern);
     if (!match) continue;
+    const inlineDates = extractDatesFromLine(match[1]);
+    if (inlineDates.length) return inlineDates.at(-1) ?? null;
 
-    // Extract from original rawLine after the first colon to keep exact characters
-    const colonIdx = rawLine.indexOf(':');
-    const valuePart = colonIdx >= 0 ? rawLine.slice(colonIdx + 1) : rawLine;
-    const dates = extractDatesFromLine(valuePart);
-    if (dates.length > 0) {
-      return dates[dates.length - 1];
+    // A label and its value can appear in consecutive paragraphs on the cover.
+    for (const nextLine of coverLines.slice(index + 1, index + 4)) {
+      if (!/^(?:tu\s+|ngay\s+)?\d/i.test(stripVietnameseAccents(nextLine))) break;
+      const dates = extractDatesFromLine(nextLine);
+      if (dates.length) return dates.at(-1) ?? null;
     }
   }
-
   return null;
 }
 
@@ -257,60 +259,19 @@ export function extractCoverAuditDate(coverLines: string[]): string | null {
  */
 export function extractAuditorFromLines(
   allLines: string[],
-  coverLines: string[],
   priorityAuditors: string[] = DEFAULT_PRIORITY_AUDITORS,
 ): string {
-  const normalizedPriority = priorityAuditors.map((name) => ({
-    canonical: name,
-    norm: stripVietnameseAccents(name).replace(/\s+/g, ' ').trim(),
-  }));
-
-  const findPriorityInLines = (lines: string[]): string | null => {
-    const combined = stripVietnameseAccents(lines.join(' ')).replace(/\s+/g, ' ');
-    for (const candidate of normalizedPriority) {
-      if (candidate.norm && combined.includes(candidate.norm)) {
-        return candidate.canonical;
-      }
-    }
-    return null;
-  };
-
-  // 1. Locate "Thành phần kiểm tra" section
-  const sectionIdx = allLines.findIndex((line) => {
-    const norm = stripVietnameseAccents(line);
-    return (
-      norm.includes('thanh phan kiem tra') ||
-      norm.includes('thanh phan doan kiem tra') ||
-      norm.includes('thanh phan audit')
-    );
+  const sectionIndex = allLines.findIndex((line) => {
+    const normalized = stripVietnameseAccents(line);
+    return /thanh phan (?:kiem tra|doan kiem tra|audit)/.test(normalized);
   });
-
-  if (sectionIdx >= 0) {
-    const windowLines: string[] = [];
-    for (let i = sectionIdx; i < Math.min(allLines.length, sectionIdx + 25); i++) {
-      const line = allLines[i];
-      const norm = stripVietnameseAccents(line);
-      if (
-        i > sectionIdx + 1 &&
-        /^(?:[ivx]+\.|[2-9]\.|noi dung kiem tra|ket qua kiem tra|kien nghi|danh gia)/i.test(norm)
-      ) {
-        break;
-      }
-      windowLines.push(line);
-    }
-
-    const matched = findPriorityInLines(windowLines);
-    if (matched) return matched;
-  }
-
-  // 2. Fallback: check cover page or full document for any priority auditor
-  const coverMatch = findPriorityInLines(coverLines);
-  if (coverMatch) return coverMatch;
-
-  const fullMatch = findPriorityInLines(allLines);
-  if (fullMatch) return fullMatch;
-
-  return 'Chưa xác định';
+  const section = sectionIndex < 0 ? allLines : allLines.slice(sectionIndex, sectionIndex + 45);
+  const normalized = stripVietnameseAccents(section.join(' '));
+  const auditors = priorityAuditors.filter((name) => {
+    const candidate = stripVietnameseAccents(name).trim();
+    return candidate && normalized.includes(candidate);
+  });
+  return [...new Set(auditors)].join(' · ') || 'Chưa xác định';
 }
 
 export async function parseDocxFile(
@@ -358,7 +319,7 @@ export async function parseDocxFile(
     warnings.push(`Không tìm thấy dòng "Thời gian:" hoặc "Ngày:" hợp lệ trên trang bìa của "${file.name}".`);
   }
 
-  const auditor = extractAuditorFromLines(allLines, coverLines, priorityAuditors);
+  const auditor = extractAuditorFromLines(allLines, priorityAuditors);
   if (auditor === 'Chưa xác định') {
     warnings.push(`Không nhận diện được Auditor trong mục "Thành phần kiểm tra" của "${file.name}".`);
   }

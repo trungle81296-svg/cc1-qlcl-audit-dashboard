@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Download, ExternalLink, FileText, Loader2, Presentation, X } from 'lucide-react';
 import { renderDocxBufferToHtml } from '../lib/docxParser';
+import { isOneDriveReportUrl } from '../lib/oneDriveLinks';
 import { formatDateVN } from '../lib/formatters';
 import { parsePptxBuffer, type ParsedSlide } from '../lib/pptxParser';
 import { fetchReportFileBuffer } from '../lib/syncService';
@@ -25,6 +26,7 @@ export function FileViewerModal({ project, viewType, onClose }: FileViewerModalP
 
     let cancelled = false;
     setError(null);
+    setLoading(false);
     setDocHtml('');
     setSlides([]);
     setNcrHtml('');
@@ -32,7 +34,7 @@ export function FileViewerModal({ project, viewType, onClose }: FileViewerModalP
 
     const loadMain = async () => {
       if (viewType === 'DOC') {
-        if (!project.docStoragePath && !project.docPublicUrl) {
+        if (isOneDriveReportUrl(project.docPublicUrl) || (!project.docStoragePath && !project.docPublicUrl)) {
           return;
         }
         if (project.docFileName && !project.docFileName.toLowerCase().endsWith('.docx')) {
@@ -52,7 +54,7 @@ export function FileViewerModal({ project, viewType, onClose }: FileViewerModalP
           if (!cancelled) setLoading(false);
         }
       } else if (viewType === 'PPT') {
-        if (!project.pptStoragePath && !project.pptPublicUrl) {
+        if (isOneDriveReportUrl(project.pptPublicUrl) || (!project.pptStoragePath && !project.pptPublicUrl)) {
           return;
         }
         if (project.pptFileName && !project.pptFileName.toLowerCase().endsWith('.pptx')) {
@@ -85,6 +87,10 @@ export function FileViewerModal({ project, viewType, onClose }: FileViewerModalP
   // Load selected NCR Word file preview when in NCR mode
   useEffect(() => {
     if (!project || viewType !== 'NCR' || !selectedNcr) return;
+    setLoading(false);
+    setError(null);
+    setNcrHtml('');
+    if (isOneDriveReportUrl(selectedNcr.publicUrl)) return;
     if (!selectedNcr.storagePath && !selectedNcr.publicUrl) {
       setNcrHtml('');
       return;
@@ -122,6 +128,8 @@ export function FileViewerModal({ project, viewType, onClose }: FileViewerModalP
       : viewType === 'DOC'
         ? project.docPublicUrl
         : selectedNcr?.publicUrl || null;
+
+  const opensInOneDrive = isOneDriveReportUrl(activeUrl);
 
   const activeStoragePath =
     viewType === 'PPT'
@@ -197,7 +205,7 @@ export function FileViewerModal({ project, viewType, onClose }: FileViewerModalP
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium transition"
               >
                 {activeUrl ? <ExternalLink className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
-                <span>{activeUrl ? 'Mở / Tải file gốc' : 'Tải file gốc'}</span>
+                <span>{opensInOneDrive ? 'Mở trên OneDrive' : activeUrl ? 'Mở / Tải file gốc' : 'Tải file gốc'}</span>
               </button>
             )}
             <button
@@ -325,9 +333,11 @@ export function FileViewerModal({ project, viewType, onClose }: FileViewerModalP
                       <span>Báo cáo hình ảnh: {project.pptFileName || 'Báo cáo mẫu'}</span>
                     </div>
                     <p className="text-xs text-slate-500">
-                      {project.pptStoragePath || project.pptPublicUrl
+                      {opensInOneDrive
+                        ? 'Bấm Mở trên OneDrive để xem slide và hình ảnh bằng tài khoản Microsoft 365.'
+                        : project.pptStoragePath || project.pptPublicUrl
                         ? 'Không có slide văn bản/ảnh để hiển thị hoặc file là định dạng .ppt cũ. Bạn có thể bấm nút tải file gốc ở góc trên.'
-                        : 'Đây là dữ liệu mẫu. Khi bạn đồng bộ thư mục OneDrive thật, hệ thống sẽ tải file .pptx lên để xem toàn bộ slide & hình ảnh ngay tại đây.'}
+                        : 'Đây là dữ liệu mẫu. Khi bạn đồng bộ thư mục OneDrive thật, bạn có thể mở báo cáo hình ảnh bằng link OneDrive.'}
                     </p>
                   </div>
                 )

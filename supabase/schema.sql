@@ -60,7 +60,7 @@ create table if not exists public.app_settings (
   id text primary key default 'default',
   source_folder text not null default '2025.05 Bao cao audit thang',
   skip_outside_files boolean not null default true,
-  priority_auditors jsonb not null default '["Nguyễn Thành Trung","Trần Đình Tài","Nguyễn Văn Lâm","Phan Thành Hưng","Nguyễn Đỗ Cao Cường"]'::jsonb,
+  priority_auditors jsonb not null default '["Nguyễn Thành Trung","Trần Đình Tài","Nguyễn Văn Lâm"]'::jsonb,
   updated_at timestamptz not null default now()
 );
 
@@ -69,7 +69,7 @@ values (
   'default',
   '2025.05 Bao cao audit thang',
   true,
-  '["Nguyễn Thành Trung","Trần Đình Tài","Nguyễn Văn Lâm","Phan Thành Hưng","Nguyễn Đỗ Cao Cường"]'::jsonb
+  '["Nguyễn Thành Trung","Trần Đình Tài","Nguyễn Văn Lâm"]'::jsonb
 )
 on conflict (id) do nothing;
 

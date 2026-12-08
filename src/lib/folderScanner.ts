@@ -26,15 +26,19 @@ function isWordFile(name: string): boolean {
 
 function isPptFile(name: string): boolean {
   const lower = name.toLowerCase();
-  return (lower.endsWith('.pptx') || lower.endsWith('.ppt')) && !name.startsWith('~$');
+  return lower.endsWith('.pptx') && !name.startsWith('~$');
 }
 
-export function normalizeProjectKey(sourceFolder: string, folderName: string): string {
-  const norm = (s: string) =>
-    stripVietnameseAccents(s)
-      .replace(/[^a-z0-9]+/g, '_')
-      .replace(/^_+|_+$/g, '');
-  return `${norm(sourceFolder) || 'root'}::${norm(folderName) || 'project'}`;
+function parseMonthFolder(name: string): string | null {
+  const monthFirst = name.match(/(?:^|\D)(0?[1-9]|1[0-2])[.\-_ ]+(20\d{2})(?:\D|$)/);
+  if (monthFirst) return `${monthFirst[2]}-${monthFirst[1].padStart(2, '0')}`;
+  const yearFirst = name.match(/(?:^|\D)(20\d{2})[.\-_ ]+(0?[1-9]|1[0-2])(?:\D|$)/);
+  return yearFirst ? `${yearFirst[1]}-${yearFirst[2].padStart(2, '0')}` : null;
+}
+
+function ncrFileKey(name: string): string {
+  return name.replace(/\.(?:docx?|pdf)$/i, '').normalize('NFC').trim()
+    .replace(/\s+/g, ' ').toLocaleLowerCase('vi');
 }
 
 export async function collectEntriesFromDirectoryHandle(
@@ -97,7 +101,6 @@ export async function scanCollectedEntries(
   sourceFolder: string,
   entries: CollectedFileEntry[],
   options: {
-    skipOutsideFiles: boolean;
     priorityAuditors?: string[];
     onProgress?: (current: number, total: number, projectName: string) => void;
   },
@@ -106,77 +109,73 @@ export async function scanCollectedEntries(
     ? options.priorityAuditors
     : DEFAULT_PRIORITY_AUDITORS;
 
-  let skippedOutsideCount = 0;
-  let ignoredNcrPdfCount = 0;
-
-  // Group files by direct child folder (segments[0])
-  const projectBuckets = new Map<
-    string,
-    {
-      mainWordFiles: File[];
-      pptFiles: File[];
-      ncrWordFiles: File[];
-    }
-  >();
-
-  for (const entry of entries) {
-    // Direct files inside root folder (outside any project subfolder)
-    if (entry.segments.length <= 1) {
-      if (options.skipOutsideFiles) {
-        skippedOutsideCount += 1;
-        continue;
-      }
-      continue;
-    }
-
-    const projectFolder = entry.segments[0];
-    if (!projectBuckets.has(projectFolder)) {
-      projectBuckets.set(projectFolder, {
-        mainWordFiles: [],
-        pptFiles: [],
-        ncrWordFiles: [],
-      });
-    }
-    const bucket = projectBuckets.get(projectFolder)!;
-
-    const subSegments = entry.segments.slice(1, -1).map((s) => s.trim().toLowerCase());
-    const fileName = entry.segments[entry.segments.length - 1];
-    const isInsideNcrSubfolder = subSegments.some((s) => s === 'ncr');
-
-    if (isInsideNcrSubfolder) {
-      if (isWordFile(fileName)) {
-        bucket.ncrWordFiles.push(entry.file);
-      } else if (fileName.toLowerCase().endsWith('.pdf')) {
-        ignoredNcrPdfCount += 1;
-      }
-      continue;
-    }
-
-    if (isWordFile(fileName)) {
-      bucket.mainWordFiles.push(entry.file);
-    } else if (isPptFile(fileName)) {
-      bucket.pptFiles.push(entry.file);
-    }
+  const supported = entries.filter(({ file }) => isWordFile(file.name)
+    || isPptFile(file.name) || /\.pdf$/i.test(file.name));
+  const invalidMonths = [...new Set(supported.map(({ segments }) => segments[0]).filter(name =>
+    name && /^(?:(?:0?[1-9]|1[0-2])[.\-_ ]+\d{4}|\d{4}[.\-_ ]+(?:0?[1-9]|1[0-2]))(?:\D|$)/.test(name)
+      && !parseMonthFolder(name),
+  ))];
+  if (invalidMonths.length) {
+    throw new Error(`Tên thư mục kỳ chưa đúng: ${invalidMonths.join(', ')}. Dùng định dạng MM.YYYY, ví dụ 11.2026.`);
   }
 
-  const folderNames = [...projectBuckets.keys()].sort((a, b) => a.localeCompare(b, 'vi'));
+  let skippedOutsideCount = 0;
+  const projectBuckets = new Map<string, {
+    projectFolder: string;
+    auditPeriod: string;
+    documents: CollectedFileEntry[];
+    presentations: CollectedFileEntry[];
+    ncrFiles: CollectedFileEntry[];
+  }>();
+
+  for (const entry of supported) {
+    const folders = entry.segments.slice(0, -1);
+    let monthIndex = folders.length - 1;
+    while (monthIndex >= 0 && !parseMonthFolder(folders[monthIndex])) monthIndex -= 1;
+    const projectFolder = folders[monthIndex + 1];
+    if (monthIndex === -1 || !projectFolder) {
+      skippedOutsideCount += 1;
+      continue;
+    }
+
+    const ncr = folders.slice(monthIndex + 2).some(folder =>
+      /(^|[^a-z0-9])ncr([^a-z0-9]|$)/.test(stripVietnameseAccents(folder)),
+    );
+    if (!ncr && /\.pdf$/i.test(entry.file.name)) continue;
+    if (ncr && isPptFile(entry.file.name)) continue;
+
+    const auditPeriod = parseMonthFolder(folders[monthIndex])!;
+    const projectKey = JSON.stringify([auditPeriod, projectFolder]);
+    let bucket = projectBuckets.get(projectKey);
+    if (!bucket) {
+      bucket = { projectFolder, auditPeriod, documents: [], presentations: [], ncrFiles: [] };
+      projectBuckets.set(projectKey, bucket);
+    }
+    if (ncr) bucket.ncrFiles.push(entry);
+    else if (isWordFile(entry.file.name)) bucket.documents.push(entry);
+    else bucket.presentations.push(entry);
+  }
+
+  const groups = [...projectBuckets].sort(([, left], [, right]) =>
+    right.auditPeriod.localeCompare(left.auditPeriod)
+    || left.projectFolder.localeCompare(right.projectFolder, 'vi'),
+  );
   const projects: ScannedProjectDraft[] = [];
+  const byFileName = (a: CollectedFileEntry, b: CollectedFileEntry) =>
+    a.file.name.localeCompare(b.file.name, 'vi') || a.relativePath.localeCompare(b.relativePath, 'vi');
+  const ncrFormatRank = (name: string) => /\.docx$/i.test(name) ? 0 : /\.doc$/i.test(name) ? 1 : 2;
 
-  for (let i = 0; i < folderNames.length; i++) {
-    const folderName = folderNames[i];
-    const bucket = projectBuckets.get(folderName)!;
-    options.onProgress?.(i + 1, folderNames.length, folderName);
+  for (const [index, [projectKey, bucket]] of groups.entries()) {
+    const { projectFolder, auditPeriod } = bucket;
+    const projectName = projectFolder.replace(/^\s*\d+\s*[.\-_)]\s*/, '').trim() || projectFolder;
+    options.onProgress?.(index + 1, groups.length, projectName);
 
-    // Pick first Word file alphabetically (outside NCR subfolder)
-    const sortedDocs = [...bucket.mainWordFiles].sort((a, b) => a.name.localeCompare(b.name, 'vi'));
-    const sortedPpts = [...bucket.pptFiles].sort((a, b) => a.name.localeCompare(b.name, 'vi'));
-    const sortedNcrDocs = [...bucket.ncrWordFiles].sort((a, b) => a.name.localeCompare(b.name, 'vi'));
-
-    const docFile = sortedDocs[0] ?? null;
-    const pptFile = sortedPpts[0] ?? null;
+    const document = bucket.documents.sort(byFileName)[0];
+    const presentation = bucket.presentations.sort(byFileName)[0];
+    const docFile = document?.file ?? null;
+    const pptFile = presentation?.file ?? null;
 
     let auditDate: string | null = null;
-    let auditPeriod: string | null = null;
     let auditor = 'Chưa xác định';
     let docPreviewText: string | null = null;
     const parseWarnings: string[] = [];
@@ -185,7 +184,6 @@ export async function scanCollectedEntries(
       try {
         const parsed = await parseDocxFile(docFile, priorityAuditors);
         auditDate = parsed.auditDate;
-        auditPeriod = parsed.auditPeriod;
         auditor = parsed.auditor;
         docPreviewText = parsed.previewText;
         parseWarnings.push(...parsed.warnings);
@@ -199,30 +197,27 @@ export async function scanCollectedEntries(
     }
 
     const ncrFiles: ScannedNcrFile[] = [];
-    for (const nf of sortedNcrDocs) {
-      const lower = nf.name.toLowerCase();
-      const ext = lower.endsWith('.docx') ? '.docx' : '.doc';
-      const previewText = await extractDocxPreviewText(nf);
-      ncrFiles.push({
-        name: nf.name,
-        ext,
-        file: nf,
-        previewText,
-      });
+    const seenNcrNames = new Set<string>();
+    bucket.ncrFiles.sort((a, b) => ncrFormatRank(a.file.name) - ncrFormatRank(b.file.name) || byFileName(a, b));
+    for (const { file, relativePath } of bucket.ncrFiles) {
+      const key = ncrFileKey(file.name);
+      if (seenNcrNames.has(key)) continue;
+      seenNcrNames.add(key);
+      const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
+      const previewText = ext === '.pdf' ? null : await extractDocxPreviewText(file);
+      ncrFiles.push({ name: file.name, ext, file, relativePath, previewText });
     }
 
     const ncrCount = ncrFiles.length;
     const note =
       ncrCount > 0
         ? `${ncrCount} NCR: ${ncrFiles.map((f) => f.name).join(', ')}`
-        : pptFile
-          ? 'Đạt yêu cầu QA/QC định kỳ.'
-          : 'Đạt yêu cầu QA/QC (chưa có báo cáo ảnh).';
+        : '0 NCR theo hồ sơ trong thư mục dự án.';
 
     projects.push({
-      projectKey: normalizeProjectKey(sourceFolder, folderName),
-      projectName: folderName,
-      folderName,
+      projectKey,
+      projectName,
+      folderName: projectFolder,
       sourceFolder,
       auditDate,
       auditPeriod,
@@ -233,6 +228,8 @@ export async function scanCollectedEntries(
       hasDoc: Boolean(docFile),
       pptFile,
       docFile,
+      pptRelativePath: presentation?.relativePath ?? null,
+      docRelativePath: document?.relativePath ?? null,
       docPreviewText,
       ncrFiles,
       parseWarnings,
@@ -243,6 +240,5 @@ export async function scanCollectedEntries(
     sourceFolder,
     projects,
     skippedOutsideCount,
-    ignoredNcrPdfCount,
   };
 }

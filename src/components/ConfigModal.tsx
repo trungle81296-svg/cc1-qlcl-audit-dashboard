@@ -24,7 +24,6 @@ export function ConfigModal({
   onCloudConfigSaved,
 }: ConfigModalProps) {
   const [sourceFolder, setSourceFolder] = useState(settings.sourceFolder);
-  const [skipOutside, setSkipOutside] = useState(settings.skipOutsideFiles);
   const [auditorsText, setAuditorsText] = useState(settings.priorityAuditors.join('\n'));
   const [supabaseUrl, setSupabaseUrl] = useState('');
   const [supabaseAnonKey, setSupabaseAnonKey] = useState('');
@@ -37,7 +36,6 @@ export function ConfigModal({
   useEffect(() => {
     if (!open) return;
     setSourceFolder(settings.sourceFolder);
-    setSkipOutside(settings.skipOutsideFiles);
     setAuditorsText(settings.priorityAuditors.join('\n'));
     const cfg = getStoredCloudConfig();
     setSupabaseUrl(cfg.supabaseUrl);
@@ -71,7 +69,7 @@ export function ConfigModal({
 
       await onSaveSettings({
         sourceFolder: sourceFolder.trim() || '2025.05 Bao cao audit thang',
-        skipOutsideFiles: skipOutside,
+        skipOutsideFiles: true,
         priorityAuditors:
           priorityAuditors.length > 0 ? priorityAuditors : settings.priorityAuditors,
       });
@@ -112,16 +110,6 @@ export function ConfigModal({
                 className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
               />
             </div>
-
-            <label className="flex items-center gap-2.5 text-sm text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={skipOutside}
-                onChange={(e) => setSkipOutside(e.target.checked)}
-                className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
-              />
-              <span>Bỏ qua các file rời nằm ngoài thư mục dự án</span>
-            </label>
 
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">

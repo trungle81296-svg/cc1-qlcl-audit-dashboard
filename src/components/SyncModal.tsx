@@ -41,6 +41,7 @@ export function SyncModal({
   cloudMode,
   onSyncComplete,
 }: SyncModalProps) {
+  const [oneDriveFolderUrl, setOneDriveFolderUrl] = useState('');
   const [syncMode, setSyncMode] = useState<SyncMode>('merge');
   const [scanning, setScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState('');
@@ -64,17 +65,21 @@ export function SyncModal({
 
     try {
       const dirHandle = await window.showDirectoryPicker({ mode: 'read' });
+      setScanResult(null);
       setScanning(true);
       setScanProgress('Đang quét cấu trúc thư mục OneDrive...');
       const { rootName, entries } = await collectEntriesFromDirectoryHandle(dirHandle);
       const parsed = await scanCollectedEntries(rootName, entries, {
-        skipOutsideFiles: settings.skipOutsideFiles,
         priorityAuditors: settings.priorityAuditors,
         onProgress: (cur, total, name) => {
           setScanProgress(`Đang đọc (${cur}/${total}): ${name}`);
         },
       });
-      setScanResult(parsed);
+      if (!parsed.projects.length) {
+        setErrorMsg('Không tìm thấy hồ sơ dự án. Hãy chọn thư mục gốc chứa các kỳ MM.YYYY, mỗi kỳ chứa các thư mục dự án.');
+      } else {
+        setScanResult(parsed);
+      }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         return;
@@ -89,18 +94,22 @@ export function SyncModal({
   const handleFallbackInput = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     setErrorMsg(null);
+    setScanResult(null);
     setScanning(true);
     setScanProgress('Đang quét danh sách file...');
     try {
       const { rootName, entries } = collectEntriesFromFileList(files);
       const parsed = await scanCollectedEntries(rootName, entries, {
-        skipOutsideFiles: settings.skipOutsideFiles,
         priorityAuditors: settings.priorityAuditors,
         onProgress: (cur, total, name) => {
           setScanProgress(`Đang đọc (${cur}/${total}): ${name}`);
         },
       });
-      setScanResult(parsed);
+      if (!parsed.projects.length) {
+        setErrorMsg('Không tìm thấy hồ sơ dự án. Hãy chọn thư mục gốc chứa các kỳ MM.YYYY, mỗi kỳ chứa các thư mục dự án.');
+      } else {
+        setScanResult(parsed);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Lỗi đọc thư mục.');
     } finally {
@@ -117,7 +126,7 @@ export function SyncModal({
     try {
       const result = await executeSync(scanResult, syncMode, (label, done, total) => {
         setUploadProgress({ label, done, total });
-      });
+      }, oneDriveFolderUrl);
       await onSyncComplete({
         ...result,
         skippedOutsideCount: scanResult.skippedOutsideCount,
@@ -223,10 +232,7 @@ export function SyncModal({
                   {scanResult ? `Đã chọn: ${scanResult.sourceFolder}` : 'Chưa chọn thư mục nào'}
                 </div>
                 <div className="text-xs text-slate-500 mt-0.5">
-                  Mỗi thư mục con cấp 1 là 1 dự án ·{' '}
-                  {settings.skipOutsideFiles
-                    ? 'Tự động bỏ qua file rời nằm ngoài thư mục dự án'
-                    : 'Không bỏ qua file ngoài'}
+                  Chọn thư mục chứa các kỳ MM.YYYY. Mỗi kỳ chứa thư mục dự án.
                 </div>
               </div>
 
@@ -266,6 +272,27 @@ export function SyncModal({
             </div>
           )}
 
+          {cloudMode === 'cloud' && scanResult && (
+            <div>
+              <label htmlFor="onedrive-folder-url" className="block text-sm font-semibold text-slate-800 mb-1">
+                URL OneDrive của thư mục đã chọn
+              </label>
+              <input
+                id="onedrive-folder-url"
+                type="url"
+                value={oneDriveFolderUrl}
+                onChange={(event) => setOneDriveFolderUrl(event.target.value)}
+                placeholder="https://…sharepoint.com/…"
+                disabled={syncing}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+              <p className="mt-1 text-xs text-slate-600">
+                Mở cùng thư mục trên OneDrive doanh nghiệp và sao chép URL trên thanh địa chỉ.
+                Đồng nghiệp cần quyền xem hồ sơ trong Microsoft 365.
+              </p>
+            </div>
+          )}
+
           {/* Step 3: Preview parsed projects */}
           {scanResult && (
             <div className="space-y-3">
@@ -281,18 +308,14 @@ export function SyncModal({
                     {totalPpt} PowerPoint
                   </span>
                   <span className="px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 font-medium border border-rose-200">
-                    {totalNcr} NCR (Word)
+                    {totalNcr} NCR
                   </span>
                   {scanResult.skippedOutsideCount > 0 && (
                     <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 font-medium">
                       Bỏ qua {scanResult.skippedOutsideCount} file ngoài thư mục
                     </span>
                   )}
-                  {scanResult.ignoredNcrPdfCount > 0 && (
-                    <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 font-medium">
-                      Bỏ qua {scanResult.ignoredNcrPdfCount} PDF trong NCR
-                    </span>
-                  )}
+
                 </div>
               </div>
 
@@ -355,7 +378,7 @@ export function SyncModal({
                             )}
                             {p.ncrFiles.length > 0 && (
                               <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
-                                {p.ncrFiles.length} NCR Word
+                                {p.ncrFiles.length} NCR
                               </span>
                             )}
                           </div>
@@ -399,7 +422,7 @@ export function SyncModal({
         <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="text-xs text-slate-500">
             {cloudMode === 'cloud'
-              ? 'Dữ liệu và file gốc sẽ được đẩy lên Supabase Cloud cho toàn bộ người dùng.'
+              ? 'Dữ liệu audit và link hồ sơ được lưu trên Supabase. File gốc mở từ OneDrive.'
               : 'Chưa cấu hình Supabase Cloud: dữ liệu sẽ lưu tạm trong trình duyệt máy này.'}
           </div>
           <div className="flex items-center gap-2 justify-end">
@@ -413,7 +436,7 @@ export function SyncModal({
             </button>
             <button
               type="button"
-              disabled={!scanResult || scanResult.projects.length === 0 || syncing}
+              disabled={!scanResult || scanResult.projects.length === 0 || syncing || (cloudMode === 'cloud' && !oneDriveFolderUrl.trim())}
               onClick={handleConfirmSync}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium shadow-xs disabled:opacity-40 transition"
             >
@@ -422,8 +445,8 @@ export function SyncModal({
                 {syncing
                   ? 'Đang đồng bộ...'
                   : syncMode === 'replace'
-                    ? 'Xác nhận thay thế & Tải lên'
-                    : 'Xác nhận cập nhật & Tải lên'}
+                    ? 'Xác nhận thay thế'
+                    : 'Xác nhận cập nhật'}
               </span>
             </button>
           </div>

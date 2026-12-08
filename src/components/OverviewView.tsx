@@ -16,7 +16,8 @@ import {
   LinearScale,
   Tooltip,
 } from 'chart.js';
-import { formatDateVN, formatPeriodLabel } from '../lib/formatters';
+import { auditorNames, formatDateVN, formatPeriodLabel } from '../lib/formatters';
+import { stripVietnameseAccents } from '../lib/docxParser';
 import type { AuditProject } from '../types/audit';
 
 Chart.register(BarController, BarElement, CategoryScale, LinearScale, Tooltip, Legend);
@@ -24,11 +25,12 @@ Chart.register(BarController, BarElement, CategoryScale, LinearScale, Tooltip, L
 interface OverviewViewProps {
   projects: AuditProject[];
   search: string;
+  period: string;
+  setPeriod: (period: string) => void;
   onOpenFile: (project: AuditProject, type: 'PPT' | 'DOC' | 'NCR') => void;
 }
 
-export function OverviewView({ projects, search, onOpenFile }: OverviewViewProps) {
-  const [period, setPeriod] = useState<string>('all');
+export function OverviewView({ projects, search, period, setPeriod, onOpenFile }: OverviewViewProps) {
   const [selectedAuditor, setSelectedAuditor] = useState<string | null>(null);
   const [ncrFilter, setNcrFilter] = useState<'all' | 'has_ncr' | 'no_ncr'>('all');
   const [sortBy, setSortBy] = useState<'project' | 'date' | 'ncr'>('date');
@@ -56,7 +58,7 @@ export function OverviewView({ projects, search, onOpenFile }: OverviewViewProps
     if (period !== 'all' && !availablePeriods.includes(period)) {
       setPeriod('all');
     }
-  }, [availablePeriods, period]);
+  }, [availablePeriods, period, setPeriod]);
 
   const periodRows = useMemo(() => {
     return projects.filter((p) => {
@@ -78,7 +80,7 @@ export function OverviewView({ projects, search, onOpenFile }: OverviewViewProps
       .filter((r) => Boolean(r.auditDate))
       .sort((a, b) => (b.auditDate || '').localeCompare(a.auditDate || ''));
     const latest = dated[0] ?? null;
-    const auditorsCount = new Set(periodRows.map((r) => r.auditor)).size;
+    const auditorsCount = new Set(periodRows.flatMap(r => auditorNames(r.auditor)).filter(name => name !== 'Chưa xác định')).size;
 
     return {
       total,
@@ -96,11 +98,12 @@ export function OverviewView({ projects, search, onOpenFile }: OverviewViewProps
   const auditorStats = useMemo(() => {
     const map = new Map<string, { name: string; count: number; ncr: number }>();
     for (const r of periodRows) {
-      const key = r.auditor || 'Chưa xác định';
-      if (!map.has(key)) map.set(key, { name: key, count: 0, ncr: 0 });
-      const item = map.get(key)!;
-      item.count += 1;
-      item.ncr += r.ncrCount;
+      for (const name of auditorNames(r.auditor)) {
+        const item = map.get(name) ?? { name, count: 0, ncr: 0 };
+        item.count += 1;
+        item.ncr += r.ncrCount;
+        map.set(name, item);
+      }
     }
     return [...map.values()].sort((a, b) => b.count - a.count);
   }, [periodRows]);
@@ -114,16 +117,16 @@ export function OverviewView({ projects, search, onOpenFile }: OverviewViewProps
   useEffect(() => {
     if (chartTab !== 'trend' || !canvasRef.current) return;
 
-    const months = [...new Set(projects.map((p) => p.auditPeriod).filter((x): x is string => Boolean(x)))].sort(
+    const months = [...new Set(periodRows.map((p) => p.auditPeriod).filter((x): x is string => Boolean(x)))].sort(
       (a, b) => a.localeCompare(b),
     );
     const labels = months.map((m) => {
       const [y, mo] = m.split('-');
       return `Tháng ${mo}/${y}`;
     });
-    const auditCounts = months.map((m) => projects.filter((p) => p.auditPeriod === m).length);
+    const auditCounts = months.map((m) => periodRows.filter((p) => p.auditPeriod === m).length);
     const ncrCounts = months.map((m) =>
-      projects.filter((p) => p.auditPeriod === m).reduce((s, p) => s + p.ncrCount, 0),
+      periodRows.filter((p) => p.auditPeriod === m).reduce((s, p) => s + p.ncrCount, 0),
     );
 
     if (chartInstanceRef.current) {
@@ -173,17 +176,17 @@ export function OverviewView({ projects, search, onOpenFile }: OverviewViewProps
         chartInstanceRef.current = null;
       }
     };
-  }, [projects, chartTab]);
+  }, [periodRows, chartTab]);
 
   const filteredTableRows = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = stripVietnameseAccents(search.trim());
     return periodRows
       .filter((p) => {
-        if (selectedAuditor && p.auditor !== selectedAuditor) return false;
+        if (selectedAuditor && !auditorNames(p.auditor).includes(selectedAuditor)) return false;
         if (ncrFilter === 'has_ncr' && p.ncrCount === 0) return false;
         if (ncrFilter === 'no_ncr' && p.ncrCount > 0) return false;
         if (q) {
-          const hay = `${p.projectName} ${formatDateVN(p.auditDate)} ${p.auditor}`.toLowerCase();
+          const hay = stripVietnameseAccents(`${p.projectName} ${formatDateVN(p.auditDate)} ${p.auditor} ${p.docFileName ?? ''} ${p.pptFileName ?? ''}`);
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -297,7 +300,7 @@ export function OverviewView({ projects, search, onOpenFile }: OverviewViewProps
                   : 'bg-emerald-50 text-emerald-700 border-emerald-200'
               }`}
             >
-              {kpis.totalNcr > 0 ? 'Cần theo dõi' : 'An toàn'}
+              {kpis.totalNcr > 0 ? 'Cần theo dõi' : '0 NCR'}
             </span>
           </div>
           <div className="text-xs text-slate-500 mt-1.5">
@@ -570,7 +573,7 @@ export function OverviewView({ projects, search, onOpenFile }: OverviewViewProps
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Đạt 0 NCR ({periodRows.filter((r) => r.ncrCount === 0).length})
+              0 NCR ({periodRows.filter((r) => r.ncrCount === 0).length})
             </button>
           </div>
         </div>
